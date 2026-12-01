@@ -7,6 +7,9 @@
  * Admin SDK, markerar koden som använd och skriver `licenses/{uid}` i en
  * transaktion.
  *
+ * Masterkoder (type == 'master') konsumeras inte — de kan aktiveras av hur
+ * många kunder som helst och kopplas till en återförsäljare (reseller).
+ *
  * Auth: `Authorization: Bearer <Firebase ID-token>` (vilken inloggad användare
  * som helst; licensen skrivs alltid till token-ägarens uid).
  * POST-body (JSON): {code: "XXXX-XXXX"}
@@ -60,7 +63,8 @@ function normalizeCode(input) {
 
 /** Licensdokumentet som koden ger. Exporteras för test. */
 function licenseFromCode(codeData, uid, code) {
-  if (codeData.status !== "ledig") {
+  const isMaster = codeData.type === "master";
+  if (!isMaster && codeData.status !== "ledig") {
     throw httpError(409, "Koden är redan använd.");
   }
   const features = ARTICLE_FEATURES[codeData.articleId];
@@ -71,6 +75,7 @@ function licenseFromCode(codeData, uid, code) {
     product: "tiny_pos",
     features: {...features},
     activatedWithCode: code,
+    ...(codeData.reseller ? {reseller: codeData.reseller} : {}),
   };
 }
 
@@ -93,13 +98,24 @@ async function activate(uid, code) {
 
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(codeRef);
-    const license = licenseFromCode(snap.data() || {}, uid, code);
+    const data = snap.data() || {};
+    const license = licenseFromCode(data, uid, code);
     const now = admin.firestore.FieldValue.serverTimestamp();
-    tx.update(codeRef, {
-      status: "använd",
-      activatedByUid: uid,
-      activatedAt: now,
-    });
+
+    if (data.type === "master") {
+      // Masterkoder förbrukas inte — räkna aktiveringarna och logga senaste.
+      tx.update(codeRef, {
+        activationCount: admin.firestore.FieldValue.increment(1),
+        lastActivatedByUid: uid,
+        lastActivatedAt: now,
+      });
+    } else {
+      tx.update(codeRef, {
+        status: "använd",
+        activatedByUid: uid,
+        activatedAt: now,
+      });
+    }
     tx.set(db.collection("licenses").doc(uid),
         {...license, activatedAt: now, updatedAt: now,
           updatedBy: `activation:${code}`},
