@@ -24,6 +24,7 @@ const admin = require("firebase-admin");
 admin.initializeApp();
 exports.mcp = require("./mcp").mcp;
 exports.licenseAdmin = require("./license_admin").licenseAdmin;
+exports.activateLicense = require("./activate_license").activateLicense;
 
 function requireEnv(name) {
   const v = process.env[name];
